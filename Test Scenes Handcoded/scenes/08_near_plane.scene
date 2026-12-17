@@ -1,0 +1,41 @@
+# Scene 08: triangles with z < 0 (closer than the near plane), plus a small control triangle.
+# Identity MVP: x,y are NDC directly (x=-1 left, x=+1 right, y=+1 top, y=-1 bottom).
+# Vertex comments give the screen pixel whose centre the vertex sits on (320x240).
+# Front-facing = counter-clockwise in NDC (assumed). Smaller z = closer (assumed).
+# Background (CLEAR) is 40 40 40 in every scene.
+#
+# Triangle 0: every vertex at z = -0.5, entirely closer than the near plane.
+# Triangle 1: crosses the near plane (one vertex at z = -0.25, two at z = 0.5).
+# Both are front-facing and would otherwise cover most of the screen.
+# Tests: near/far check in the perspective divide stage. A triangle with any vertex
+# outside 0 <= z <= 1 is DROPPED (out of frame) and counted, not drawn or cut.
+# Expected: only the small white control triangle is drawn; 2 triangles dropped.
+RES 320 240
+CLEAR 40 40 40
+MVP
+65536 0 0 0
+0 65536 0 0
+0 0 65536 0
+0 0 0 65536
+TRIS 3
+# --- triangle 0: all vertices z = -0.5 (closer than the near plane)
+# red: pixel (32,217), z=-0.5
+-52224 -53248 -32768 0 0 255 0 0
+# green: pixel (287,217), z=-0.5
+52224 -53248 -32768 0 0 0 255 0
+# blue: pixel (157,22), z=-0.5
+-1024 53248 -32768 0 0 0 0 255
+# --- triangle 1: crosses the near plane (one vertex z = -0.25)
+# red: pixel (52,202), z=0.5
+-44032 -45056 32768 0 0 255 0 0
+# green: pixel (267,202), z=0.5
+44032 -45056 32768 0 0 0 255 0
+# blue: pixel (157,37), z=-0.25 (closer than the near plane)
+-1024 45056 -16384 0 0 0 0 255
+# --- triangle 2: CONTROL: small front-facing white triangle, top-left corner; must always be drawn
+# control bottom-left: pixel (12,52), z=0.5
+-60416 36864 32768 0 0 220 220 220
+# control bottom-right: pixel (42,52), z=0.5
+-48128 36864 32768 0 0 220 220 220
+# control top: pixel (27,22), z=0.5
+-54272 53248 32768 0 0 220 220 220
