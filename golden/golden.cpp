@@ -1,8 +1,10 @@
+#include <algorithm> // min max
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream> // file stuff
+#include <iomanip> // setw, setfill, hex
 #include <iostream>
 #include <sstream>   // istringstream
 #include <stdexcept> //runtime_error
@@ -25,6 +27,19 @@ static bool sfits(int64_t v, int bits) {
   return v >= -lim && v < lim;
 }
 
+static int64_t E(int64_t ax, int64_t ay, int64_t bx, int64_t by, int64_t px,
+                 int64_t py) {
+  return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
+  // prolly shld add comments showing fixed pt sizes at each place or smtg
+  // im lowk losing track
+}
+
+// 0x00RRGGBB -> RGB565 = {r[7:3], g[7:2], b[7:3]}
+static uint16_t to565(uint32_t c) {
+  const uint32_t r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+  return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+}
+
 struct Vtx {             // vertex
   int64_t x, y, z, u, v; // Q16.16
   int r, g, b;           // 0-255
@@ -41,6 +56,14 @@ struct Clip {
   int64_t x, y, z, w;
   int64_t c[3];
 }; // S16.16; colours U8.8
+
+struct Edge {
+  int64_t start, stepx, stepy, bias;
+};
+
+struct Plane {
+  int64_t a0, gx, gy;
+};
 
 static bool overflow = false;
 enum Status {
@@ -68,6 +91,13 @@ struct TriSetup {
   Clip clip[3];
   int cc[3]; // clipcode
   ScreenVtx scr[3];
+  int64_t area2;
+  int k;                      // bit length of area2
+  uint64_t M;                 // basically 1/area2
+  int64_t px0, px1, py0, py1; // bounding box
+  Edge e[3];
+  Plane p[4];
+  size_t tri; // scene file index
 };
 
 Scene read_scene(const std::string &path) {
@@ -210,6 +240,39 @@ static ScreenVtx divide_viewport(const Clip &c) {
   return s;
 }
 
+// ai gen. i dont get it, the math hasn't hit me yet
+static Plane make_plane(int64_t vA, int64_t vB, int64_t vC, int F,
+                        const TriSetup &T) {
+  const ScreenVtx &A = T.scr[0], &B = T.scr[1], &C = T.scr[2];
+  const int64_t dyBC = C.ys - B.ys, dyCA = A.ys - C.ys, dyAB = B.ys - A.ys;
+  const int64_t dxBC = C.xs - B.xs, dxCA = A.xs - C.xs, dxAB = B.xs - A.xs;
+  // e[0] = AB, e[1] = BC, e[2] = CA, each evaluated at pixel (0,0)'s centre
+  const i128 Ngx =
+      (i128)256 * ((i128)vA * dyBC + (i128)vB * dyCA + (i128)vC * dyAB);
+  const i128 Ngy =
+      -(i128)256 * ((i128)vA * dxBC + (i128)vB * dxCA + (i128)vC * dxAB);
+  const i128 Na0 = (i128)vA * T.e[1].start + (i128)vB * T.e[2].start +
+                   (i128)vC * T.e[0].start;
+  const int sh = T.k + F - 2;
+  Plane pl{};
+  pl.gx = R(Ngx * (i128)T.M, sh);
+  pl.gy = R(Ngy * (i128)T.M, sh);
+  pl.a0 = R(Na0 * (i128)T.M, sh);
+  return pl;
+}
+
+// im tired of writing this again n again
+static void write_tri(std::ostream &f, size_t t, const TriSetup &T) {
+  f << t << ',' << T.status << ',' << T.area2 << ',' << T.k << ',' << T.M << ','
+    << T.px0 << ',' << T.px1 << ',' << T.py0 << ',' << T.py1;
+  for (size_t j = 0; j < 3; j++)
+    f << ',' << T.e[j].start << ',' << T.e[j].stepx << ',' << T.e[j].stepy
+      << ',' << T.e[j].bias;
+  for (size_t j = 0; j < 4; j++)
+    f << ',' << T.p[j].a0 << ',' << T.p[j].gx << ',' << T.p[j].gy;
+  f << '\n';
+}
+
 int main(int argc, char **argv) {
   if (argc != 3) {
     std::cerr << "use me properlyy, first arg is scene file, 2nd arg is path "
@@ -232,9 +295,21 @@ int main(int argc, char **argv) {
     std::ofstream f2(dir + "/02_screen.csv");
     f2 << "tri,vtx,inv_w,x_ndc,y_ndc,z_ndc,xs,ys\n";
 
+    std::ofstream f3(dir + "/03_tri.csv");
+    f3 << "tri,status,area,k,M,px_min,px_max,py_min,py_max";
+    for (const char *en : {"ab", "bc", "ca"})
+      f3 << ",e" << en << "_start,e" << en << "_stepx,e" << en << "_stepy,e"
+         << en << "_bias";
+    for (const char *pn : {"z", "r", "g", "b"})
+      f3 << ',' << pn << "_a0," << pn << "_gx," << pn << "_gy";
+    f3 << '\n';
+
+    std::vector<TriSetup> kept;
+
     for (size_t t = 0; t < s.tris.size(); t++) {
       // at per-triangle level now
       TriSetup T{};
+      T.px1 = T.py1 = -1; // empty box until set
       cnt.tris_in++;
       std::cout << "Tri " << t << ": (cc,guard): ";
       bool guard = false;
@@ -257,12 +332,14 @@ int main(int argc, char **argv) {
         T.status = REJECTED;
         std::cout << "-> " << T.status << "\n";
         cnt.dropped++;
+        write_tri(f3, t, T);
         continue;
       }
       if (((T.cc[0] | T.cc[1] | T.cc[2]) & 3) | guard) {
         T.status = DROPPED;
         std::cout << "-> " << T.status << "\n";
         cnt.dropped++;
+        write_tri(f3, t, T);
         continue;
       }
       std::cout << "-> " << T.status << "\n";
@@ -273,7 +350,187 @@ int main(int argc, char **argv) {
            << ',' << T.scr[k].yn << ',' << T.scr[k].zn << ',' << T.scr[k].xs
            << ',' << T.scr[k].ys << '\n';
       }
+
+      T.area2 = E(T.scr[0].xs, T.scr[0].ys, T.scr[1].xs, T.scr[1].ys,
+                  T.scr[2].xs, T.scr[2].ys);
+      std::cout << "  area " << T.area2 << "\n";
+      if (T.area2 < 0) {
+        T.status = CULL_BACK;
+        cnt.culled++;
+        std::cout << " -> " << T.status << "\n";
+        write_tri(f3, t, T);
+        continue;
+      }
+      if (T.area2 == 0) {
+        T.status = CULL_ZERO;
+        cnt.culled++;
+        std::cout << " -> " << T.status << "\n";
+        write_tri(f3, t, T);
+        continue;
+      }
+      for (size_t j = 0; j < 3; j++) { // edges ab, bc, ca
+        const ScreenVtx &a = T.scr[j];
+        const ScreenVtx &b = T.scr[(j + 1) % 3];
+        const int64_t dy = b.ys - a.ys, dx = b.xs - a.xs;
+        T.e[j].start = E(a.xs, a.ys, b.xs, b.ys, 128, 128);
+        T.e[j].stepx = 256 * dy;
+        T.e[j].stepy = -256 * dx;
+        T.e[j].bias = ((dy == 0 && dx < 0) || dy > 0) ? 0 : -1;
+      }
+      // ok this area got formatted weirdly but it works and i dont wanna mess
+      // with my nvim settings rn
+      T.px0 = std::max<int64_t>(
+          (std::min({T.scr[0].xs, T.scr[1].xs, T.scr[2].xs}) + 127) >> 8, 0);
+      T.px1 = std::min<int64_t>(
+          (std::max({T.scr[0].xs, T.scr[1].xs, T.scr[2].xs}) - 128) >> 8, 319);
+      T.py0 = std::max<int64_t>(
+          (std::min({T.scr[0].ys, T.scr[1].ys, T.scr[2].ys}) + 127) >> 8, 0);
+      T.py1 = std::min<int64_t>(
+          (std::max({T.scr[0].ys, T.scr[1].ys, T.scr[2].ys}) - 128) >> 8, 239);
+      std::cout << "  bbox x " << T.px0 << ".." << T.px1 << " y " << T.py0
+                << ".." << T.py1 << "\n";
+      for (size_t j = 0; j < 3; j++)
+        std::cout << "   e" << j << ": start " << T.e[j].start << " stepx "
+                  << T.e[j].stepx << " stepy " << T.e[j].stepy << " bias "
+                  << T.e[j].bias << "\n";
+      T.k = 64 - __builtin_clzll((uint64_t)T.area2);
+      T.M = (uint64_t)(((u128)1 << (30 + T.k)) / (uint64_t)T.area2);
+      const ScreenVtx &A = T.scr[0], &B = T.scr[1], &C = T.scr[2];
+      T.p[0] = make_plane(A.zn, B.zn, C.zn, 28, T);
+      for (size_t j = 0; j < 3; j++)
+        T.p[j + 1] = make_plane(A.c[j], B.c[j], C.c[j], 8, T);
+      std::cout << "   k " << T.k << " M " << T.M << "\n";
+
+      const int64_t LIM = (int64_t)1 << 51; // |slope| >= 2^19 real per pixel
+      for (size_t j = 0; j < 4; j++)
+        if (T.p[j].gx >= LIM || T.p[j].gx <= -LIM || T.p[j].gy >= LIM ||
+            T.p[j].gy <= -LIM)
+          T.status = CULL_STEEP;
+      if (T.status == CULL_STEEP)
+        cnt.culled++;
+      write_tri(f3, t, T);
+
+      if (T.status == KEPT) {
+        T.tri = t;
+        kept.push_back(T);
+      }
     }
+
+    // tiles and raster wheeee
+    std::ofstream f4(dir + "/04_frag.csv");
+    f4 << "tile,tri,px,py,depth,r,g,b,written\n";
+
+    std::vector<uint16_t> fb(320 * 240, 0);           // framebuffer in 565
+    std::vector<uint32_t> tcol(64 * 64), tz(64 * 64); // tile colour, tile depth
+
+    const uint32_t clear =
+        ((uint32_t)s.cr << 16) | ((uint32_t)s.cg << 8) | (uint32_t)s.cb;
+    const int64_t PLIM = (int64_t)1 << 51;
+    int64_t plane_warnings = 0;
+
+    for (int64_t ty = 0; ty < 4; ty++)
+      for (int64_t tx = 0; tx < 5; tx++) {
+        const int64_t tile = ty * 5 + tx;
+        const int64_t X0 = tx * 64, Y0 = ty * 64;
+        const int64_t X1 = std::min<int64_t>(X0 + 63, 319);
+        const int64_t Y1 =
+            std::min<int64_t>(Y0 + 63, 239); // last row'd be 48 tall
+        // init colour is bg, depth is max (cuz bg is furthest in back)
+        std::fill(tcol.begin(), tcol.end(), clear); // basically memset
+        std::fill(tz.begin(), tz.end(), 0xFFFFFFu);
+
+        // scene order: equal depth -> earlier wins
+        for (const TriSetup &T : kept) { // = for loop
+          // (hardware ke liye optimisation, if bbox not in tile => triangle is
+          // not in tile, skip)
+          const int64_t x0 = std::max(T.px0, X0), x1 = std::min(T.px1, X1);
+          const int64_t y0 = std::max(T.py0, Y0), y1 = std::min(T.py1, Y1);
+          if (x0 > x1 || y0 > y1)
+            continue;
+
+          // 52-bit warning
+          for (size_t j = 0; j < 4; j++)
+            for (int64_t cy : {y0, y1})
+              for (int64_t cx : {x0, x1}) {
+                const i128 v = (i128)T.p[j].a0 + (i128)T.p[j].gx * cx +
+                               (i128)T.p[j].gy * cy;
+                if (v >= PLIM || v < -PLIM || !sfits(T.p[j].a0, 52))
+                  if (plane_warnings++ < 10)
+                    std::cerr << "WARNING: plane value exceeds 52 bits (tri "
+                              << T.tri << ", tile " << tile << ")\n";
+              }
+
+          // is pixel inside? edge fn is enuf normally, but in case on edge
+          // (E=0), top left thru bias applied
+          for (int64_t py = y0; py <= y1; py++)
+            for (int64_t px = x0; px <= x1; px++) {
+              bool inside = true;
+              for (size_t j = 0; j < 3; j++) {
+                const int64_t e =
+                    T.e[j].start + px * T.e[j].stepx + py * T.e[j].stepy;
+                if (e + T.e[j].bias < 0)
+                  inside = false;
+              }
+              if (!inside)
+                continue;
+
+              int64_t v[4]; // z, r, g, b at this pixel, S20.32
+              for (size_t j = 0; j < 4; j++)
+                v[j] = T.p[j].a0 + px * T.p[j].gx + py * T.p[j].gy;
+              // depth is d24, clamped cuz ther might be overshoot (? check the
+              // cases)
+              const int64_t D = std::clamp<int64_t>(R(v[0], 8), 0, 0xFFFFFF);
+              int64_t c8[3];
+              for (size_t j = 0; j < 3; j++)
+                c8[j] = std::clamp<int64_t>(R(v[j + 1], 32), 0, 255);
+
+              const size_t idx = (size_t)((py - Y0) * 64 + (px - X0));
+              // z buffer test
+              const bool wr = D < (int64_t)tz[idx]; // strictly less
+              if (wr) {
+                tz[idx] = (uint32_t)D;
+                tcol[idx] = (uint32_t)((c8[0] << 16) | (c8[1] << 8) | c8[2]);
+                cnt.pixels_written++;
+              } else {
+                cnt.depth_fails++;
+              }
+              f4 << tile << ',' << T.tri << ',' << px << ',' << py << ',' << D
+                 << ',' << c8[0] << ',' << c8[1] << ',' << c8[2] << ','
+                 << (wr ? 1 : 0) << '\n';
+            }
+        }
+
+        // tile write-back with RGB565 packing
+        for (int64_t py = Y0; py <= Y1; py++)
+          for (int64_t px = X0; px <= X1; px++)
+            fb[(size_t)(py * 320 + px)] =
+                to565(tcol[(size_t)((py - Y0) * 64 + (px - X0))]);
+      }
+
+    // one RGB565 value per line, address y*320 + x
+    std::ofstream hex(dir + "/05_fb.hex");
+    hex << std::hex << std::uppercase << std::setfill('0');
+    for (uint16_t c : fb)
+      hex << std::setw(4) << c << '\n';
+
+    // stretched to 8 bits again
+    std::ofstream ppm(dir + "/05_fb.ppm", std::ios::binary);
+    ppm << "P6\n320 240\n255\n"; // ver., size, max val
+    for (uint16_t c : fb) {
+      const int r5 = c >> 11, g6 = (c >> 5) & 63, b5 = c & 31;
+      const char rgb[3] = {(char)((r5 << 3) | (r5 >> 2)),
+                           (char)((g6 << 2) | (g6 >> 4)),
+                           (char)((b5 << 3) | (b5 >> 2))};
+      ppm.write(rgb, 3);
+    }
+
+    std::ofstream fc(dir + "/counters.csv");
+    fc << "name,value\ntris_in," << cnt.tris_in << "\ndropped," << cnt.dropped
+       << "\nculled," << cnt.culled << "\npixels_written," << cnt.pixels_written
+       << "\ndepth_fails," << cnt.depth_fails << '\n';
+
+    if (plane_warnings)
+      std::cout << plane_warnings << " plane-width warnings\n";
     std::cout << "tris_in " << cnt.tris_in << " dropped " << cnt.dropped
               << " culled " << cnt.culled << "\n";
     if (overflow)
