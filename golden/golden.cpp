@@ -19,6 +19,12 @@ static inline int64_t R(i128 x, int s) {
   return (int64_t)((x + ((i128)1 << (s - 1))) >> s);
 }
 
+static bool sfits(int64_t v, int bits) {
+  // whether a signed number fits within a number of bits
+  const int64_t lim = (int64_t)1 << (bits - 1);
+  return v >= -lim && v < lim;
+}
+
 struct Vtx {             // vertex
   int64_t x, y, z, u, v; // Q16.16
   int r, g, b;           // 0-255
@@ -37,6 +43,32 @@ struct Clip {
 }; // S16.16; colours U8.8
 
 static bool overflow = false;
+enum Status {
+  KEPT = 0,
+  REJECTED = 1,
+  DROPPED = 2,
+  CULL_BACK = 3,
+  CULL_ZERO = 4,
+  CULL_STEEP = 5
+};
+
+struct Counters {
+  int64_t tris_in = 0, dropped = 0, culled = 0; // geometry part from setup
+  int64_t pixels_written = 0, depth_fails = 0;  // from raster
+};
+
+struct ScreenVtx {
+  int64_t inv_w, xn, yn, zn, xs, ys;
+  int64_t c[3];
+};
+
+// triangle after setup with all its data
+struct TriSetup {
+  Status status;
+  Clip clip[3];
+  int cc[3]; // clipcode
+  ScreenVtx scr[3];
+};
 
 Scene read_scene(const std::string &path) {
   std::ifstream f(path);
@@ -139,14 +171,54 @@ static Clip transform(const Scene &s, const Vtx &v) {
   return c;
 }
 
+int clipcode(const Clip &c, bool &guard) {
+  int cc = 0;
+  if (c.z < 0)
+    cc |= 1;
+  if (c.z > c.w)
+    cc |= 2;
+  if (c.x < -c.w)
+    cc |= 4;
+  if (c.x > c.w)
+    cc |= 8;
+  if (c.y < -c.w)
+    cc |= 16;
+  if (c.y > c.w)
+    cc |= 32;
+
+  // first check needed so 8W isnt negative
+  guard = (c.w < 4096) || std::abs(c.x) >= 8 * c.w || std::abs(c.y) >= 8 * c.w;
+  return cc;
+}
+
+static ScreenVtx divide_viewport(const Clip &c) {
+  ScreenVtx s{};
+  // math regarding the following will be in doc, pls remind if not there
+  // basically changing fractional bits to fit the defiend formats
+  s.inv_w = (int64_t)(((uint64_t)1 << 48) / (uint64_t)c.w);
+  s.xn = R((i128)c.x * s.inv_w, 24);
+  s.yn = R((i128)c.y * s.inv_w, 24);
+  s.zn = R((i128)c.z * s.inv_w, 20);
+  s.xs = R((i128)(s.xn + ((int64_t)1 << 24)) * 160, 16);
+  s.ys = R((i128)(((int64_t)1 << 24) - s.yn) * 120, 16);
+  s.c[0] = c.c[0];
+  s.c[1] = c.c[1];
+  s.c[2] = c.c[2];
+  if (!(sfits(s.xn, 29) && sfits(s.yn, 29) && sfits(s.xs, 21) &&
+        sfits(s.ys, 21)))
+    overflow = true;
+  return s;
+}
+
 int main(int argc, char **argv) {
   if (argc != 3) {
-    std::cout << "use me properlyy, first arg is scene file, 2nd arg is path "
+    std::cerr << "use me properlyy, first arg is scene file, 2nd arg is path "
                  "to output dir\n";
     return 1;
   }
   try { // the main logic loop
     // read scene
+    Counters cnt;
     Scene s = read_scene(argv[1]);
     std::cout << s.tris.size() << " triangles read\n";
 
@@ -157,14 +229,53 @@ int main(int argc, char **argv) {
     std::ofstream f1(dir + "/01_clip.csv");
     f1 << "tri,vtx,xc,yc,zc,wc,r,g,b\n";
 
+    std::ofstream f2(dir + "/02_screen.csv");
+    f2 << "tri,vtx,inv_w,x_ndc,y_ndc,z_ndc,xs,ys\n";
+
     for (size_t t = 0; t < s.tris.size(); t++) {
+      // at per-triangle level now
+      TriSetup T{};
+      cnt.tris_in++;
+      std::cout << "Tri " << t << ": (cc,guard): ";
+      bool guard = false;
+      // Clip c[3];
       for (size_t k = 0; k < 3; k++) {
-        Clip c = transform(s, s.tris[t].v[k]);
+        bool guard_l = false;
+        // this is the only per-vertex level area
+        T.clip[k] = transform(s, s.tris[t].v[k]);
         // p sure there shld be a better way to do this
-        f1 << t << ',' << k << ',' << c.x << ',' << c.y << ',' << c.z << ','
-           << c.w << ',' << c.c[0] << ',' << c.c[1] << ',' << c.c[2] << '\n';
+        f1 << t << ',' << k << ',' << T.clip[k].x << ',' << T.clip[k].y << ','
+           << T.clip[k].z << ',' << T.clip[k].w << ',' << T.clip[k].c[0] << ','
+           << T.clip[k].c[1] << ',' << T.clip[k].c[2] << '\n';
+        T.cc[k] = clipcode(T.clip[k], guard_l);
+        guard |= guard_l;
+        std::cout << "(" << T.cc[k] << "," << guard_l << ") ";
+      }
+
+      // now checking clipcodes
+      if (T.cc[0] & T.cc[1] & T.cc[2]) {
+        T.status = REJECTED;
+        std::cout << "-> " << T.status << "\n";
+        cnt.dropped++;
+        continue;
+      }
+      if (((T.cc[0] | T.cc[1] | T.cc[2]) & 3) | guard) {
+        T.status = DROPPED;
+        std::cout << "-> " << T.status << "\n";
+        cnt.dropped++;
+        continue;
+      }
+      std::cout << "-> " << T.status << "\n";
+
+      for (size_t k = 0; k < 3; k++) {
+        T.scr[k] = divide_viewport(T.clip[k]);
+        f2 << t << ',' << k << ',' << T.scr[k].inv_w << ',' << T.scr[k].xn
+           << ',' << T.scr[k].yn << ',' << T.scr[k].zn << ',' << T.scr[k].xs
+           << ',' << T.scr[k].ys << '\n';
       }
     }
+    std::cout << "tris_in " << cnt.tris_in << " dropped " << cnt.dropped
+              << " culled " << cnt.culled << "\n";
     if (overflow)
       std::cout << "OVERFLOW OH NO\nYAMETE NII SAN\n";
 
