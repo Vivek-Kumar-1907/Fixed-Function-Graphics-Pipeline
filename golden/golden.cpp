@@ -402,10 +402,13 @@ int main(int argc, char **argv) {
       std::cout << "   k " << T.k << " M " << T.M << "\n";
 
       const int64_t LIM = (int64_t)1 << 51; // |slope| >= 2^19 real per pixel
-      for (size_t j = 0; j < 4; j++)
-        if (T.p[j].gx >= LIM || T.p[j].gx <= -LIM || T.p[j].gy >= LIM ||
-            T.p[j].gy <= -LIM)
-          T.status = CULL_STEEP;
+      if (T.px0 <= T.px1 &&
+          T.py0 <= T.py1) // basically, only check steep if box in tile (details
+                          // in Counters section in doc)
+        for (size_t j = 0; j < 4; j++)
+          if (T.p[j].gx >= LIM || T.p[j].gx <= -LIM || T.p[j].gy >= LIM ||
+              T.p[j].gy <= -LIM)
+            T.status = CULL_STEEP;
       if (T.status == CULL_STEEP)
         cnt.culled++;
       write_tri(f3, t, T);
