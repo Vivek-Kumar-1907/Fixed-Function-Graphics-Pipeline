@@ -40,6 +40,16 @@ static uint16_t to565(uint32_t c) {
   return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
 }
 
+// keeps lower 52 bits as signed num
+// similar to register
+static int64_t wrap52(i128 v) {
+  const i128 m = (i128)1 << 52;
+  i128 r = v & (m - 1);
+  if (r >= m / 2)
+    r -= m;
+  return (int64_t)r;
+}
+
 struct Vtx {             // vertex
   int64_t x, y, z, u, v; // Q16.16
   int r, g, b;           // 0-255
@@ -257,7 +267,8 @@ static Plane make_plane(int64_t vA, int64_t vB, int64_t vC, int F,
   Plane pl{};
   pl.gx = R(Ngx * (i128)T.M, sh);
   pl.gy = R(Ngy * (i128)T.M, sh);
-  pl.a0 = R(Na0 * (i128)T.M, sh);
+  pl.a0 =
+      wrap52(R(Na0 * (i128)T.M, sh)); // cuz it may lie far outside the triangle
   return pl;
 }
 
@@ -428,8 +439,6 @@ int main(int argc, char **argv) {
 
     const uint32_t clear =
         ((uint32_t)s.cr << 16) | ((uint32_t)s.cg << 8) | (uint32_t)s.cb;
-    const int64_t PLIM = (int64_t)1 << 51;
-    int64_t plane_warnings = 0;
 
     for (int64_t ty = 0; ty < 4; ty++)
       for (int64_t tx = 0; tx < 5; tx++) {
@@ -451,18 +460,6 @@ int main(int argc, char **argv) {
           if (x0 > x1 || y0 > y1)
             continue;
 
-          // 52-bit warning
-          for (size_t j = 0; j < 4; j++)
-            for (int64_t cy : {y0, y1})
-              for (int64_t cx : {x0, x1}) {
-                const i128 v = (i128)T.p[j].a0 + (i128)T.p[j].gx * cx +
-                               (i128)T.p[j].gy * cy;
-                if (v >= PLIM || v < -PLIM || !sfits(T.p[j].a0, 52))
-                  if (plane_warnings++ < 10)
-                    std::cerr << "WARNING: plane value exceeds 52 bits (tri "
-                              << T.tri << ", tile " << tile << ")\n";
-              }
-
           // is pixel inside? edge fn is enuf normally, but in case on edge
           // (E=0), top left thru bias applied
           for (int64_t py = y0; py <= y1; py++)
@@ -479,7 +476,7 @@ int main(int argc, char **argv) {
 
               int64_t v[4]; // z, r, g, b at this pixel, S20.32
               for (size_t j = 0; j < 4; j++)
-                v[j] = T.p[j].a0 + px * T.p[j].gx + py * T.p[j].gy;
+                v[j] = wrap52(T.p[j].a0 + px * T.p[j].gx + py * T.p[j].gy);
               // depth is d24, clamped cuz ther might be overshoot (? check the
               // cases)
               const int64_t D = std::clamp<int64_t>(R(v[0], 8), 0, 0xFFFFFF);
@@ -532,8 +529,6 @@ int main(int argc, char **argv) {
        << "\nculled," << cnt.culled << "\npixels_written," << cnt.pixels_written
        << "\ndepth_fails," << cnt.depth_fails << '\n';
 
-    if (plane_warnings)
-      std::cout << plane_warnings << " plane-width warnings\n";
     std::cout << "tris_in " << cnt.tris_in << " dropped " << cnt.dropped
               << " culled " << cnt.culled << "\n";
     if (overflow)
