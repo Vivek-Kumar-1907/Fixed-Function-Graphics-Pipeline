@@ -1,0 +1,28 @@
+# Scene 07: one triangle going off the left and top edges of the screen.
+# Identity MVP: x,y are NDC directly (x=-1 left, x=+1 right, y=+1 top, y=-1 bottom).
+# Vertex comments give the screen pixel whose centre the vertex sits on (320x240).
+# Front-facing = counter-clockwise in NDC (assumed). Smaller z = closer (assumed).
+# Background (CLEAR) is 40 40 40 in every scene.
+#
+# Red vertex at NDC (-1.5, 1.5): 80 pixels left of and 60 pixels above the screen.
+# Negative and beyond-+1 coordinates also test two's complement handling.
+# Tests: bounding box clamped to the screen; colours still interpolated from the
+# real (off-screen) vertex, not from the clamped corner.
+# Expected: the triangle is cut cleanly by the left and top screen borders; nothing
+# wraps round to the right or bottom of the screen; colours match the reference
+# (top-left pixels are mostly red but not pure red, since the red vertex is off-screen).
+RES 320 240
+CLEAR 40 40 40
+MVP
+65536 0 0 0
+0 65536 0 0
+0 0 65536 0
+0 0 0 65536
+TRIS 1
+# --- triangle 0: crosses left and top edges
+# red: NDC (-1.5, 1.5), off-screen
+-98304 98304 32768 0 0 255 0 0
+# blue: NDC (-0.75, -0.5)
+-49152 -32768 32768 0 0 0 0 255
+# green: NDC (0.5, 0.25)
+32768 16384 32768 0 0 0 255 0

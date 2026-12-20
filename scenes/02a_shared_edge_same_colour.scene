@@ -1,0 +1,34 @@
+# Scene 02a: two triangles sharing a diagonal edge through pixel centres, SAME colour.
+# Identity MVP: x,y are NDC directly (x=-1 left, x=+1 right, y=+1 top, y=-1 bottom).
+# Vertex comments give the screen pixel whose centre the vertex sits on (320x240).
+# Front-facing = counter-clockwise in NDC (assumed). Smaller z = closer (assumed).
+# Background (CLEAR) is 40 40 40 in every scene.
+#
+# Square from pixel (82,37) to (232,187), split along the diagonal (82,37)-(232,187).
+# The diagonal is at 45 degrees, so it passes exactly through the centre of
+# pixels (82+k, 37+k), k = 0..150: every one of them is exactly on the shared edge.
+# Tests: top-left fill rule. Each pixel on the shared edge must be drawn exactly once.
+# Expected: one solid orange shape with no visible seam (no gap, no double draw).
+# Right column x=232 and bottom row y=187 are not drawn (right / bottom edges).
+RES 320 240
+CLEAR 40 40 40
+MVP
+65536 0 0 0
+0 65536 0 0
+0 0 65536 0
+0 0 0 65536
+TRIS 2
+# --- triangle 0: upper-right half (owns the diagonal: it is a LEFT edge for this triangle)
+# top-left: pixel (82,37), z=0.5, rgb (255, 160, 0)
+-31744 45056 32768 0 0 255 160 0
+# bottom-right: pixel (232,187), z=0.5, rgb (255, 160, 0)
+29696 -36864 32768 0 0 255 160 0
+# top-right: pixel (232,37), z=0.5, rgb (255, 160, 0)
+29696 45056 32768 0 0 255 160 0
+# --- triangle 1: lower-left half (diagonal is a RIGHT edge here, so it does not own it)
+# top-left: pixel (82,37), z=0.5, rgb (255, 160, 0)
+-31744 45056 32768 0 0 255 160 0
+# bottom-left: pixel (82,187), z=0.5, rgb (255, 160, 0)
+-31744 -36864 32768 0 0 255 160 0
+# bottom-right: pixel (232,187), z=0.5, rgb (255, 160, 0)
+29696 -36864 32768 0 0 255 160 0

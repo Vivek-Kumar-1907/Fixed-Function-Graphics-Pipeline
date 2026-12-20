@@ -1,0 +1,34 @@
+# Scene 05: one triangle facing away (clockwise in NDC), plus a small control triangle.
+# Identity MVP: x,y are NDC directly (x=-1 left, x=+1 right, y=+1 top, y=-1 bottom).
+# Vertex comments give the screen pixel whose centre the vertex sits on (320x240).
+# Front-facing = counter-clockwise in NDC (assumed). Smaller z = closer (assumed).
+# Background (CLEAR) is 40 40 40 in every scene.
+#
+# The big triangle is scene 01's triangle with two vertices swapped (red, blue, green),
+# so it winds clockwise in NDC = back-facing.
+# The control triangle is front-facing, so a blank screen can't be mistaken for a
+# pipeline that draws nothing at all.
+# Tests: back-face culling.
+# Expected: only the small white control triangle is drawn; culled count = 1.
+RES 320 240
+CLEAR 40 40 40
+MVP
+65536 0 0 0
+0 65536 0 0
+0 0 65536 0
+0 0 0 65536
+TRIS 2
+# --- triangle 0: BACK-FACING RGB (clockwise in NDC)
+# red: pixel (32,217), z=0.5, rgb (255, 0, 0)
+-52224 -53248 32768 0 0 255 0 0
+# blue: pixel (157,22), z=0.5, rgb (0, 0, 255)
+-1024 53248 32768 0 0 0 0 255
+# green: pixel (287,217), z=0.5, rgb (0, 255, 0)
+52224 -53248 32768 0 0 0 255 0
+# --- triangle 1: CONTROL: small front-facing white triangle, top-left corner; must always be drawn
+# control bottom-left: pixel (12,52), z=0.5, rgb (220, 220, 220)
+-60416 36864 32768 0 0 220 220 220
+# control bottom-right: pixel (42,52), z=0.5, rgb (220, 220, 220)
+-48128 36864 32768 0 0 220 220 220
+# control top: pixel (27,22), z=0.5, rgb (220, 220, 220)
+-54272 53248 32768 0 0 220 220 220
