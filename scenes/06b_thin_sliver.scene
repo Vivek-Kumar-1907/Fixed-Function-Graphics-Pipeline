@@ -1,0 +1,28 @@
+# Scene 06b: one very thin triangle (a sliver).
+# Identity MVP: x,y are NDC directly (x=-1 left, x=+1 right, y=+1 top, y=-1 bottom).
+# Vertex comments give the screen pixel whose centre the vertex sits on (320x240).
+# Front-facing = counter-clockwise in NDC (assumed). Smaller z = closer (assumed).
+# Background (CLEAR) is 40 40 40 in every scene.
+#
+# Runs from pixel (22,37) to pixel (297,217); the far end is only about 0.5 pixel wide,
+# the near end comes to a point. Area is about 45 square pixels spread over ~330 pixels
+# of length, so it covers only some pixel centres along its length.
+# Tests: precision of edge functions and 1/area for a tiny area; no crash, no
+# pixels outside the sliver.
+# Expected: a broken, dotted diagonal line of yellow pixels (gaps are CORRECT here);
+# same pixels as the reference renderer (46 pixels).
+RES 320 240
+CLEAR 40 40 40
+MVP
+65536 0 0 0
+0 65536 0 0
+0 0 65536 0
+0 0 0 65536
+TRIS 1
+# --- triangle 0: sliver
+# A: pixel (22,37), the sharp end
+-56320 45056 32768 0 0 255 230 60
+# B: pixel (297,217)
+56320 -53248 32768 0 0 255 230 60
+# C: pixel (297,217) moved right by 205 LSB (~0.5 pixel)
+56525 -53248 32768 0 0 255 230 60

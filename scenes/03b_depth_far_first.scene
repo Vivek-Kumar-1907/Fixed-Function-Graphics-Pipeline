@@ -1,0 +1,35 @@
+# Scene 03b: same two triangles as 03a, FAR one submitted first.
+# Identity MVP: x,y are NDC directly (x=-1 left, x=+1 right, y=+1 top, y=-1 bottom).
+# Vertex comments give the screen pixel whose centre the vertex sits on (320x240).
+# Front-facing = counter-clockwise in NDC (assumed). Smaller z = closer (assumed).
+# Background (CLEAR) is 40 40 40 in every scene.
+#
+# Triangle A (green) and triangle B (magenta) overlap in the middle of the screen.
+# A is near (z=0.25), B is far (z=0.75).
+# Tests: depth test does not depend on submission order.
+# Expected: overlap region is GREEN (A). Image must be identical to 03a
+# (ppmdiff 03a vs 03b: 0 pixels differ).
+# Note: the pixels-written counter is higher than in 03a (22755 vs 19980), because the
+# far triangle is drawn first and then overwritten in the overlap. That is correct.
+RES 320 240
+CLEAR 40 40 40
+MVP
+65536 0 0 0
+0 65536 0 0
+0 0 65536 0
+0 0 0 65536
+TRIS 2
+# --- triangle 0: B far, magenta
+# B bottom-left: pixel (112,172), z=0.75, rgb (200, 40, 200)
+-19456 -28672 49152 0 0 200 40 200
+# B bottom-right: pixel (267,172), z=0.75, rgb (200, 40, 200)
+44032 -28672 49152 0 0 200 40 200
+# B top: pixel (187,22), z=0.75, rgb (200, 40, 200)
+11264 53248 49152 0 0 200 40 200
+# --- triangle 1: A near, green
+# A bottom-left: pixel (52,202), z=0.25, rgb (40, 200, 80)
+-44032 -45056 16384 0 0 40 200 80
+# A bottom-right: pixel (202,202), z=0.25, rgb (40, 200, 80)
+17408 -45056 16384 0 0 40 200 80
+# A top: pixel (127,52), z=0.25, rgb (40, 200, 80)
+-13312 36864 16384 0 0 40 200 80

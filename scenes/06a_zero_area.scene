@@ -1,0 +1,40 @@
+# Scene 06a: zero-area triangles, plus a small control triangle.
+# Identity MVP: x,y are NDC directly (x=-1 left, x=+1 right, y=+1 top, y=-1 bottom).
+# Vertex comments give the screen pixel whose centre the vertex sits on (320x240).
+# Front-facing = counter-clockwise in NDC (assumed). Smaller z = closer (assumed).
+# Background (CLEAR) is 40 40 40 in every scene.
+#
+# Triangle 0: three distinct vertices on one straight line (collinear).
+# Triangle 1: two identical vertices.
+# Tests: zero-area triangles are dropped before triangle setup (no divide by zero,
+# no stray line of pixels).
+# Expected: only the small white control triangle is drawn; 2 triangles dropped.
+RES 320 240
+CLEAR 40 40 40
+MVP
+65536 0 0 0
+0 65536 0 0
+0 0 65536 0
+0 0 0 65536
+TRIS 3
+# --- triangle 0: collinear: (52,37) -> (127,112) -> (202,187), all on one 45-degree line
+# start: pixel (52,37), z=0.5, rgb (255, 0, 0)
+-44032 45056 32768 0 0 255 0 0
+# middle: pixel (127,112), z=0.5, rgb (0, 255, 0)
+-13312 4096 32768 0 0 0 255 0
+# end: pixel (202,187), z=0.5, rgb (0, 0, 255)
+17408 -36864 32768 0 0 0 0 255
+# --- triangle 1: two identical vertices
+# a: pixel (232,52), z=0.5, rgb (255, 0, 0)
+29696 36864 32768 0 0 255 0 0
+# a again: pixel (232,52), z=0.5, rgb (0, 255, 0)
+29696 36864 32768 0 0 0 255 0
+# b: pixel (292,202), z=0.5, rgb (0, 0, 255)
+54272 -45056 32768 0 0 0 0 255
+# --- triangle 2: CONTROL: small front-facing white triangle, top-left corner; must always be drawn
+# control bottom-left: pixel (12,52), z=0.5, rgb (220, 220, 220)
+-60416 36864 32768 0 0 220 220 220
+# control bottom-right: pixel (42,52), z=0.5, rgb (220, 220, 220)
+-48128 36864 32768 0 0 220 220 220
+# control top: pixel (27,22), z=0.5, rgb (220, 220, 220)
+-54272 53248 32768 0 0 220 220 220

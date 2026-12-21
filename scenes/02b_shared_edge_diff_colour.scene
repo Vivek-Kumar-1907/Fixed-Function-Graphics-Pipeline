@@ -1,0 +1,44 @@
+# Scene 02b: same two triangles as 02a, DIFFERENT colours.
+# Identity MVP: x,y are NDC directly (x=-1 left, x=+1 right, y=+1 top, y=-1 bottom).
+# Vertex comments give the screen pixel whose centre the vertex sits on (320x240).
+# Front-facing = counter-clockwise in NDC (assumed). Smaller z = closer (assumed).
+# Background (CLEAR) is 40 40 40 in every scene.
+#
+# Square from pixel (82,37) to (232,187), split along the diagonal (82,37)-(232,187).
+# The diagonal is at 45 degrees, so it passes exactly through the centre of
+# pixels (82+k, 37+k), k = 0..150: every one of them is exactly on the shared edge.
+# Tests: top-left rule decides who owns the pixels exactly on the shared edge.
+# Expected: upper-right half red, lower-left half blue; the diagonal pixels
+# (82+k, 37+k), k = 0..149, are RED (the edge is a left edge of the red triangle).
+# The last one, (232,187), is the square's bottom-right corner and is not drawn at all.
+
+RES 320 240
+CLEAR 40 40 40
+MVP
+65536 0 0 0
+0 65536 0 0
+0 0 65536 0
+0 0 0 65536
+TRIS 2
+
+# --- triangle 0: upper-right half (owns the diagonal: it is a LEFT edge for this triangle)
+
+# top-left: pixel (82,37), z=0.5, rgb (230, 60, 60)
+-31744 45056 32768 0 0 230 60 60
+
+# bottom-right: pixel (232,187), z=0.5, rgb (230, 60, 60)
+29696 -36864 32768 0 0 230 60 60
+
+# top-right: pixel (232,37), z=0.5, rgb (230, 60, 60)
+29696 45056 32768 0 0 230 60 60
+
+# --- triangle 1: lower-left half (diagonal is a RIGHT edge here, so it does not own it)
+
+# top-left: pixel (82,37), z=0.5, rgb (60, 90, 230)
+-31744 45056 32768 0 0 60 90 230
+
+# bottom-left: pixel (82,187), z=0.5, rgb (60, 90, 230)
+-31744 -36864 32768 0 0 60 90 230
+
+# bottom-right: pixel (232,187), z=0.5, rgb (60, 90, 230)
+29696 -36864 32768 0 0 60 90 230
