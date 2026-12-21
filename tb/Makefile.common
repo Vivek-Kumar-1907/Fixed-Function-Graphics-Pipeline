@@ -1,0 +1,16 @@
+# Folder this file lives in (tb/), so tests work at any depth (tb/<block>/ or tb/common/example/)
+TB_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+
+SIM ?= verilator
+TOPLEVEL_LANG ?= verilog
+
+# pytest's plugin autoload crashes inside the simulator (cocotb 2.1); we don't need plugins here
+export PYTEST_DISABLE_PLUGIN_AUTOLOAD = 1
+
+# lets every test do: from valid_ready import Driver, Monitor, check, load_csv
+export PYTHONPATH := $(TB_DIR)common:$(PYTHONPATH)
+
+# separate build folder per simulator and top module, so switching SIM or TOP never reuses a stale build
+SIM_BUILD ?= sim_build/$(SIM)-$(COCOTB_TOPLEVEL)
+
+include $(shell cocotb-config --makefiles)/Makefile.sim

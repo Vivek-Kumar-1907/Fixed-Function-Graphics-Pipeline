@@ -9,3 +9,15 @@ dumps/
 golden/golden
 *.out
 *.o
+# cocotb / Verilator (tb/)
+sim_build/
+results.xml
+__pycache__/
+
+# Vivado generated
+*.runs/
+*.cache/
+*.gen/
+*.Xil/
+*.jou
+*.log
