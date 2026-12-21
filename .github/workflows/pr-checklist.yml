@@ -1,0 +1,39 @@
+# Fails the PR until every checkbox in its description is ticked.
+# Re-runs when the description is edited, so ticking a box updates the check.
+# Required on main by the "Protect main" ruleset.
+name: PR checklist
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  checklist:
+    name: PR checklist
+    runs-on: ubuntu-latest
+    steps:
+      - name: All checkboxes ticked
+        env:
+          # Passed through env, never pasted into the script, so text in the PR can't run as code.
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          python3 - <<'EOF'
+          import os, re, sys
+          body = os.environ.get("BODY") or ""
+          body = re.sub(r"<!--.*?-->", "", body, flags=re.S)   # ignore hint comments
+          box = r"^\s*[-*+]\s+\[([ xX])\]\s*(.*)$"
+          boxes = re.findall(box, body, flags=re.M)
+          unticked = [text for mark, text in boxes if mark == " "]
+          if not boxes:
+              print("::error::No checklist found. Keep the PR template's checkboxes in the description.")
+              sys.exit(1)
+          if unticked:
+              print(f"::error::{len(unticked)} of {len(boxes)} checkboxes are not ticked:")
+              for text in unticked:
+                  print(f"  [ ] {text}")
+              sys.exit(1)
+          print(f"All {len(boxes)} checkboxes ticked.")
+          EOF
