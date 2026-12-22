@@ -62,3 +62,10 @@ def check(expected,actual):
     for i,(e,a) in enumerate(zip(expected,actual)):
         assert e==a,f"output item{i} expected {e} got {a}"
     assert len(expected)==len(actual),f"the lengths differ expected-{len(expected)} actual-{len(actual)}"
+async def drain(clk, mon, count, max_cycles):
+    """Wait until mon has received `count` items, or give up after max_cycles clocks."""
+    
+    for _ in range(max_cycles):              # try at most max_cycles times
+        if len(mon.received) >= count:       # 1. got everything? stop waiting now
+            return
+        await RisingEdge(clk)       
