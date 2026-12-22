@@ -33,7 +33,14 @@ tb/
    pip install cocotb pytest
    cocotb-config --version          # tested with 2.1.0
    ```
- 
+   Then install the exact Python package versions we tested with:
+   ```bash
+   pip install -r tb/requirements.txt
+   ```
+
+**Tested with:**
+- `Verilator 5.054 2026-11-01 rev v5.054-62-ge4c94116f`
+- Python packages: see `tb/requirements.txt` (cocotb 2.1.0)
 3. **In every new terminal**, activate the venv first: `source ~/venvs/cocotb/bin/activate`.
  
 ## Running a test
