@@ -149,6 +149,8 @@ Scene read_scene(const std::string &path) {
     in >> cmd >> s.cr >> s.cg >> s.cb;
     if (cmd != "CLEAR")
       throw std::runtime_error("expected CLEAR");
+    if (s.cr != (uint8_t)s.cr || s.cg != (uint8_t)s.cg || s.cb != (uint8_t)s.cb)
+      throw std::runtime_error("CLEAR values must lie between 0 and 255");
   }
   {
     std::istringstream in(lines.at(i++));
@@ -158,9 +160,12 @@ Scene read_scene(const std::string &path) {
   }
   for (int r = 0; r < 4; r++) {
     std::istringstream in(lines.at(i++));
-    for (int c = 0; c < 4; c++)
-      if (!(in >> s.m[r][c])) // each entry in 4x4 matrix shld be there
+    for (int c = 0; c < 4; c++){
+      if ((!(in >> s.m[r][c]))) // each entry in 4x4 matrix shld be there
         throw std::runtime_error("bad MVP row");
+      if(s.m[r][c] != (int32_t)s.m[r][c])
+        throw std::runtime_error("MVP values not int32");
+    }
   }
   {
     std::istringstream in(lines.at(i++));
@@ -176,6 +181,8 @@ Scene read_scene(const std::string &path) {
       if (!(in >> v.x >> v.y >> v.z >> v.u >> v.v >> v.r >> v.g >> v.b))
         throw std::runtime_error("bad vertex line in triangle " +
                                  std::to_string(t));
+      if(v.x != (int32_t)v.x || v.y != (int32_t)v.y || v.z != (int32_t)v.z || v.u != (int32_t)v.u || v.v != (int32_t)v.v)
+        throw std::runtime_error("Vertex x/y/z/u/v values not int32");
       if (v.r < 0 || v.r > 255 || v.g < 0 || v.g > 255 || v.b < 0 || v.b > 255)
         throw std::runtime_error("colour out of 0-255 in triangle " +
                                  std::to_string(t));
