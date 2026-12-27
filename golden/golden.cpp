@@ -70,6 +70,7 @@ struct Scene {
 struct Clip {
   int64_t x, y, z, w;
   int64_t c[3];
+  bool ovf;
 }; // S16.16; colours U8.8
 
 struct Edge {
@@ -82,6 +83,7 @@ struct Plane {
 };
 
 static bool overflow = false;
+static bool overflow2 = false;
 enum Status {
   KEPT = 0,
   REJECTED = 1,
@@ -188,28 +190,32 @@ Scene read_scene(const std::string &path) {
 }
 
 // some row into some vertex
-static int64_t mvp_row(const int64_t row[4], const Vtx &p) {
+static int64_t mvp_row(const int64_t row[4], const Vtx &p, bool &ovf) {
   i128 acc = (i128)row[0] * p.x + (i128)row[1] * p.y + (i128)row[2] * p.z +
              (i128)row[3] * 65536; // here 65536 = 1.0 = w_init
   int64_t r = R(acc, 16);
   // clamp it. now onwards, everything fits in the sizes defined in the doc
   if (r > INT32_MAX) {
     r = INT32_MAX;
-    overflow = true;
+    ovf = true;
   }
   if (r < INT32_MIN) {
     r = INT32_MIN;
-    overflow = true;
+    ovf = true;
   }
+  overflow2 |= ovf;
   return r;
 }
 static Clip transform(const Scene &s, const Vtx &v) {
   Clip c{};
+  bool ovf = false;
   // basically js M.v, where v is just x,y,z,1
-  c.x = mvp_row(s.m[0], v);
-  c.y = mvp_row(s.m[1], v);
-  c.z = mvp_row(s.m[2], v);
-  c.w = mvp_row(s.m[3], v);
+  c.x = mvp_row(s.m[0], v, ovf);
+  c.y = mvp_row(s.m[1], v, ovf);
+  c.z = mvp_row(s.m[2], v, ovf);
+  c.w = mvp_row(s.m[3], v, ovf);
+  c.ovf = ovf;
+  overflow |= overflow2;
   // clrs js x256
   c.c[0] = (int64_t)v.r * 256;
   c.c[1] = (int64_t)v.g * 256;
@@ -313,7 +319,7 @@ int main(int argc, char **argv) {
     std::filesystem::create_directories(dir);
 
     std::ofstream f1(dir + "/01_clip.csv");
-    f1 << "tri,vtx,xc,yc,zc,wc,r,g,b\n";
+    f1 << "tri,vtx,xc,yc,zc,wc,r,g,b,ovf\n";
 
     std::ofstream f2(dir + "/02_screen.csv");
     f2 << "tri,vtx,inv_w,x_ndc,y_ndc,z_ndc,xs,ys\n";
@@ -344,7 +350,7 @@ int main(int argc, char **argv) {
         // p sure there shld be a better way to do this
         f1 << t << ',' << k << ',' << T.clip[k].x << ',' << T.clip[k].y << ','
            << T.clip[k].z << ',' << T.clip[k].w << ',' << T.clip[k].c[0] << ','
-           << T.clip[k].c[1] << ',' << T.clip[k].c[2] << '\n';
+           << T.clip[k].c[1] << ',' << T.clip[k].c[2] << ',' << (T.clip[k].ovf > 0) << '\n';
         T.cc[k] = clipcode(T.clip[k], guard_l);
         guard |= guard_l;
         std::cout << "(" << T.cc[k] << "," << guard_l << ") ";
@@ -539,7 +545,7 @@ int main(int argc, char **argv) {
     std::ofstream fc(dir + "/counters.csv");
     fc << "name,value\ntris_in," << cnt.tris_in << "\ndropped," << cnt.dropped
        << "\nculled," << cnt.culled << "\npixels_written," << cnt.pixels_written
-       << "\ndepth_fails," << cnt.depth_fails << '\n';
+       << "\ndepth_fails," << cnt.depth_fails << "\noverflow," << (overflow2 == true) << '\n';
 
     std::cout << "tris_in " << cnt.tris_in << " dropped " << cnt.dropped
               << " culled " << cnt.culled << "\n";
