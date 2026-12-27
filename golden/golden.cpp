@@ -21,6 +21,11 @@ static inline int64_t R(i128 x, int s) {
   return (int64_t)((x + ((i128)1 << (s - 1))) >> s);
 }
 
+static inline i128 R128(i128 x, int s) {
+  //128 bit version of the normal R function
+  return (i128)((x + ((i128)1 << (s - 1))) >> s);
+}
+
 static bool sfits(int64_t v, int bits) {
   // whether a signed number fits within a number of bits
   const int64_t lim = (int64_t)1 << (bits - 1);
@@ -65,6 +70,7 @@ struct Scene {
 struct Clip {
   int64_t x, y, z, w;
   int64_t c[3];
+  bool ovf;
 }; // S16.16; colours U8.8
 
 struct Edge {
@@ -72,10 +78,12 @@ struct Edge {
 };
 
 struct Plane {
-  int64_t a0, gx, gy;
+  int64_t a0;
+  i128 gx, gy;
 };
 
 static bool overflow = false;
+static bool overflow2 = false;
 enum Status {
   KEPT = 0,
   REJECTED = 1,
@@ -141,6 +149,8 @@ Scene read_scene(const std::string &path) {
     in >> cmd >> s.cr >> s.cg >> s.cb;
     if (cmd != "CLEAR")
       throw std::runtime_error("expected CLEAR");
+    if (s.cr != (uint8_t)s.cr || s.cg != (uint8_t)s.cg || s.cb != (uint8_t)s.cb)
+      throw std::runtime_error("CLEAR values must lie between 0 and 255");
   }
   {
     std::istringstream in(lines.at(i++));
@@ -150,9 +160,12 @@ Scene read_scene(const std::string &path) {
   }
   for (int r = 0; r < 4; r++) {
     std::istringstream in(lines.at(i++));
-    for (int c = 0; c < 4; c++)
-      if (!(in >> s.m[r][c])) // each entry in 4x4 matrix shld be there
+    for (int c = 0; c < 4; c++){
+      if ((!(in >> s.m[r][c]))) // each entry in 4x4 matrix shld be there
         throw std::runtime_error("bad MVP row");
+      if(s.m[r][c] != (int32_t)s.m[r][c])
+        throw std::runtime_error("MVP values not int32");
+    }
   }
   {
     std::istringstream in(lines.at(i++));
@@ -168,6 +181,8 @@ Scene read_scene(const std::string &path) {
       if (!(in >> v.x >> v.y >> v.z >> v.u >> v.v >> v.r >> v.g >> v.b))
         throw std::runtime_error("bad vertex line in triangle " +
                                  std::to_string(t));
+      if(v.x != (int32_t)v.x || v.y != (int32_t)v.y || v.z != (int32_t)v.z || v.u != (int32_t)v.u || v.v != (int32_t)v.v)
+        throw std::runtime_error("Vertex x/y/z/u/v values not int32");
       if (v.r < 0 || v.r > 255 || v.g < 0 || v.g > 255 || v.b < 0 || v.b > 255)
         throw std::runtime_error("colour out of 0-255 in triangle " +
                                  std::to_string(t));
@@ -182,28 +197,32 @@ Scene read_scene(const std::string &path) {
 }
 
 // some row into some vertex
-static int64_t mvp_row(const int64_t row[4], const Vtx &p) {
+static int64_t mvp_row(const int64_t row[4], const Vtx &p, bool &ovf) {
   i128 acc = (i128)row[0] * p.x + (i128)row[1] * p.y + (i128)row[2] * p.z +
              (i128)row[3] * 65536; // here 65536 = 1.0 = w_init
   int64_t r = R(acc, 16);
   // clamp it. now onwards, everything fits in the sizes defined in the doc
   if (r > INT32_MAX) {
     r = INT32_MAX;
-    overflow = true;
+    ovf = true;
   }
   if (r < INT32_MIN) {
     r = INT32_MIN;
-    overflow = true;
+    ovf = true;
   }
+  overflow2 |= ovf;
   return r;
 }
 static Clip transform(const Scene &s, const Vtx &v) {
   Clip c{};
+  bool ovf = false;
   // basically js M.v, where v is just x,y,z,1
-  c.x = mvp_row(s.m[0], v);
-  c.y = mvp_row(s.m[1], v);
-  c.z = mvp_row(s.m[2], v);
-  c.w = mvp_row(s.m[3], v);
+  c.x = mvp_row(s.m[0], v, ovf);
+  c.y = mvp_row(s.m[1], v, ovf);
+  c.z = mvp_row(s.m[2], v, ovf);
+  c.w = mvp_row(s.m[3], v, ovf);
+  c.ovf = ovf;
+  overflow |= overflow2;
   // clrs js x256
   c.c[0] = (int64_t)v.r * 256;
   c.c[1] = (int64_t)v.g * 256;
@@ -265,8 +284,8 @@ static Plane make_plane(int64_t vA, int64_t vB, int64_t vC, int F,
                    (i128)vC * T.e[0].start;
   const int sh = T.k + F - 2;
   Plane pl{};
-  pl.gx = R(Ngx * (i128)T.M, sh);
-  pl.gy = R(Ngy * (i128)T.M, sh);
+  pl.gx = R128(Ngx * (i128)T.M, sh);
+  pl.gy = R128(Ngy * (i128)T.M, sh);
   pl.a0 =
       wrap52(R(Na0 * (i128)T.M, sh)); // cuz it may lie far outside the triangle
   return pl;
@@ -279,8 +298,14 @@ static void write_tri(std::ostream &f, size_t t, const TriSetup &T) {
   for (size_t j = 0; j < 3; j++)
     f << ',' << T.e[j].start << ',' << T.e[j].stepx << ',' << T.e[j].stepy
       << ',' << T.e[j].bias;
-  for (size_t j = 0; j < 4; j++)
-    f << ',' << T.p[j].a0 << ',' << T.p[j].gx << ',' << T.p[j].gy;
+  if(T.status == CULL_STEEP){
+    for (size_t j = 0; j < 4; j++)
+      f << ',' << 0 << ',' << 0 << ',' << 0;
+  }
+  else{
+    for (size_t j = 0; j < 4; j++)
+      f << ',' << T.p[j].a0 << ',' << (int64_t)T.p[j].gx << ',' << (int64_t)T.p[j].gy;
+  }
   f << '\n';
 }
 
@@ -301,7 +326,7 @@ int main(int argc, char **argv) {
     std::filesystem::create_directories(dir);
 
     std::ofstream f1(dir + "/01_clip.csv");
-    f1 << "tri,vtx,xc,yc,zc,wc,r,g,b\n";
+    f1 << "tri,vtx,xc,yc,zc,wc,r,g,b,ovf\n";
 
     std::ofstream f2(dir + "/02_screen.csv");
     f2 << "tri,vtx,inv_w,x_ndc,y_ndc,z_ndc,xs,ys\n";
@@ -332,7 +357,7 @@ int main(int argc, char **argv) {
         // p sure there shld be a better way to do this
         f1 << t << ',' << k << ',' << T.clip[k].x << ',' << T.clip[k].y << ','
            << T.clip[k].z << ',' << T.clip[k].w << ',' << T.clip[k].c[0] << ','
-           << T.clip[k].c[1] << ',' << T.clip[k].c[2] << '\n';
+           << T.clip[k].c[1] << ',' << T.clip[k].c[2] << ',' << (T.clip[k].ovf > 0) << '\n';
         T.cc[k] = clipcode(T.clip[k], guard_l);
         guard |= guard_l;
         std::cout << "(" << T.cc[k] << "," << guard_l << ") ";
@@ -527,7 +552,7 @@ int main(int argc, char **argv) {
     std::ofstream fc(dir + "/counters.csv");
     fc << "name,value\ntris_in," << cnt.tris_in << "\ndropped," << cnt.dropped
        << "\nculled," << cnt.culled << "\npixels_written," << cnt.pixels_written
-       << "\ndepth_fails," << cnt.depth_fails << '\n';
+       << "\ndepth_fails," << cnt.depth_fails << "\noverflow," << (overflow2 == true) << '\n';
 
     std::cout << "tris_in " << cnt.tris_in << " dropped " << cnt.dropped
               << " culled " << cnt.culled << "\n";
