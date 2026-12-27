@@ -21,6 +21,11 @@ static inline int64_t R(i128 x, int s) {
   return (int64_t)((x + ((i128)1 << (s - 1))) >> s);
 }
 
+static inline i128 R128(i128 x, int s) {
+  //128 bit version of the normal R function
+  return (i128)((x + ((i128)1 << (s - 1))) >> s);
+}
+
 static bool sfits(int64_t v, int bits) {
   // whether a signed number fits within a number of bits
   const int64_t lim = (int64_t)1 << (bits - 1);
@@ -72,7 +77,8 @@ struct Edge {
 };
 
 struct Plane {
-  int64_t a0, gx, gy;
+  int64_t a0;
+  i128 gx, gy;
 };
 
 static bool overflow = false;
@@ -265,8 +271,8 @@ static Plane make_plane(int64_t vA, int64_t vB, int64_t vC, int F,
                    (i128)vC * T.e[0].start;
   const int sh = T.k + F - 2;
   Plane pl{};
-  pl.gx = R(Ngx * (i128)T.M, sh);
-  pl.gy = R(Ngy * (i128)T.M, sh);
+  pl.gx = R128(Ngx * (i128)T.M, sh);
+  pl.gy = R128(Ngy * (i128)T.M, sh);
   pl.a0 =
       wrap52(R(Na0 * (i128)T.M, sh)); // cuz it may lie far outside the triangle
   return pl;
@@ -280,7 +286,7 @@ static void write_tri(std::ostream &f, size_t t, const TriSetup &T) {
     f << ',' << T.e[j].start << ',' << T.e[j].stepx << ',' << T.e[j].stepy
       << ',' << T.e[j].bias;
   for (size_t j = 0; j < 4; j++)
-    f << ',' << T.p[j].a0 << ',' << T.p[j].gx << ',' << T.p[j].gy;
+    f << ',' << T.p[j].a0 << ',' << (int64_t)T.p[j].gx << ',' << (int64_t)T.p[j].gy;
   f << '\n';
 }
 
