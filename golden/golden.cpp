@@ -285,8 +285,14 @@ static void write_tri(std::ostream &f, size_t t, const TriSetup &T) {
   for (size_t j = 0; j < 3; j++)
     f << ',' << T.e[j].start << ',' << T.e[j].stepx << ',' << T.e[j].stepy
       << ',' << T.e[j].bias;
-  for (size_t j = 0; j < 4; j++)
-    f << ',' << T.p[j].a0 << ',' << (int64_t)T.p[j].gx << ',' << (int64_t)T.p[j].gy;
+  if(T.status == CULL_STEEP){
+    for (size_t j = 0; j < 4; j++)
+      f << ',' << 0 << ',' << 0 << ',' << 0;
+  }
+  else{
+    for (size_t j = 0; j < 4; j++)
+      f << ',' << T.p[j].a0 << ',' << (int64_t)T.p[j].gx << ',' << (int64_t)T.p[j].gy;
+  }
   f << '\n';
 }
 
