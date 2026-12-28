@@ -17,13 +17,13 @@ def main():
         with open(args.output, "w") as f:
             for y in range(240):
                 for x in range(320):
-                    r, g, b = img.getpixel((x, y))  
+                    r, g, b = img.getpixel((x, y))
                     word = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
                     f.write(f"{word:04x}\n")
-    except OSError as e:           
+    except OSError as e:
         print(f"ERROR: {e}")
         return 1
     print(f"wrote {args.output} (76800 pixels)")
     return 0
 if __name__ == "__main__":
-    sys.exit(main())   
+    sys.exit(main())
